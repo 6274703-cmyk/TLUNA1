@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      5.9
+// @version      6.0
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -155,6 +155,8 @@ footer{padding:9px 16px;font-size:12px;color:#64748b;text-align:center;border-to
 .pick:hover{border-color:#14b8a6;background:#f0fdfa}
 .pick b{color:#0f766e}
 .pick small{display:block;color:#64748b}
+.pick.veh{margin:4px 0;padding:7px 10px}
+.pick.veh.on{border-color:#14b8a6;font-weight:600}
 .entry{border-right:3px solid #14b8a6;padding:8px 10px;margin-bottom:8px;background:#f8fafc;border-radius:8px;font-size:13px;display:flex;gap:8px;align-items:flex-start}
 .entry.star{border-right-color:#f59e0b;background:#fffbeb}
 .entry .body{flex:1}
@@ -493,12 +495,14 @@ function values(){const r=ride();
   return {type:curType,date:$('date').value.split('-').reverse().join('/'),time:eventTime(),
     operator:r?.op||'',line:$('line').value.trim(),stop:$('stopq').value.trim(),
     dep:r?(r.dep?hhmm(r.dep):''):(mode==='dep'?$('time').value:''),delay:(curType==='איחור'||curType==='הקדמה')?(freeInfo.delay||computedDelay(r)||0):0,text:$('text').value};}
-function computedDelay(r){try{if(r?.siri?.at)return Math.abs(Math.round((r.siri.at-r.arr)/60000));}catch(e){}return 0;}
+const lateMin=r=>Math.floor(r.siri.at/60000)-Math.floor(r.arr/60000);   // הפרש לפי השעות כפי שהן מוצגות
+const isOrigin=r=>r.seq===1||!!(r.stopName&&r.origin&&r.stopName.trim()===r.origin.trim());
+function computedDelay(r){try{if(r?.siri?.at)return Math.abs(lateMin(r));}catch(e){}return 0;}
 function rideInfo(){const box=$('rideInfo');if(!box)return;box.replaceChildren();
   const r=ride();
   if(!r){if(mode==='dep'&&$('time').value){const h=document.createElement('div');h.className='hint';h.textContent='בלי נסיעה מלוח הזמנים, שעת האירוע תהיה שעת היציאה שהזנת. מומלץ ללחוץ "בדיקת האירוע".';box.appendChild(h);}return;}
   const card=document.createElement('div');card.className='evbox';
-  const atOrigin=r.stopName&&r.origin&&r.stopName.trim()===r.origin.trim();
+  const atOrigin=isOrigin(r);
   const row=(cls,tag,txt,muted)=>{const d=document.createElement('div');d.className='evrow';
     const a=document.createElement('span');a.className='evtag '+cls;a.textContent=tag;
     const b=document.createElement('span');if(muted)b.className='evmuted';b.textContent=txt;
@@ -512,7 +516,14 @@ function rideInfo(){const box=$('rideInfo');if(!box)return;box.replaceChildren()
   else if(r.siri?.none)rt='לא נצפה ליד התחנה בנתוני המיקום';
   else if(r.siri?.nodata)rt='אין נתוני מיקום לשעה זו';
   else{rt='טרם נבדק — לחץ "בדיקת האירוע"';muted=true;}
-  card.appendChild(row('real','בפועל',rt,muted));
+  const all=!r.checking&&r.siri?.all||[];
+  if(all.length>1){
+    card.appendChild(row('real','בפועל',`${all.length} רכבים שידרו על הנסיעה הזו. לחץ על הרכב שהתלונה עליו:`));
+    all.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='pick veh';
+      const on=x.vehicle===r.siri.vehicle;if(on)b.classList.add('on');
+      b.textContent=`${on?'✓ ':''}${isOrigin(r)?'יצא':'נצפה'} ב-${x.near} · רכב ${x.vehicle} (${x.dist} מ')`;
+      b.onclick=()=>{r.siri={...x,all};rideInfo();draft();};card.appendChild(b);});
+  }else card.appendChild(row('real','בפועל',rt,muted));
   const vd=verdict(r);
   if(vd){const v=document.createElement('div');v.className='evverdict '+vd.cls;v.textContent=vd.text;card.appendChild(v);}
   box.appendChild(card);}
@@ -529,7 +540,7 @@ function verdict(r){
     if(s.none)return{cls:'warn',text:'⚠ האוטובוס לא נצפה ליד התחנה בנתונים — קשה לבסס "לא עצר".'};
     return null;}
   if(curType==='איחור'||curType==='הקדמה'){
-    if(!s.at)return null;const diff=Math.round((s.at-r.arr)/60000);
+    if(!s.at)return null;const diff=lateMin(r);
     if(diff>0)return{cls:diff>=2?'ok':'warn',text:`היה אמור ${hhmm(r.arr)}, בפועל ${s.near} — איחור של כ-${diff} דקות.`};
     if(diff<0)return{cls:-diff>=2?'ok':'warn',text:`היה אמור ${hhmm(r.arr)}, בפועל ${s.near} — הקדמה של כ-${-diff} דקות.`};
     return{cls:'warn',text:`היה אמור ${hhmm(r.arr)}, בפועל ${s.near} — בערך בזמן.`};}
@@ -538,8 +549,8 @@ function draft(){
   if(edited)return count();
   const r=ride(), v=values(), ph=TYPES[curType].phrase;
   if(style==='mine'){$('text').value=withEvidence(clean($('free').value.trim())||ph);$('edited').hidden=true;return count();}
+  if(style==='short'){$('text').value=withEvidence(ph);$('edited').hidden=true;return count();}
   const late=timingPhrase(r)||ph;
-  if(style==='short'){$('text').value=withEvidence(late);$('edited').hidden=true;return count();}
   let t=`בתאריך ${v.date}${v.time?` בשעה ${v.time}`:''}, קו ${v.line||'___'}${r?` של ${r.op} לכיוון ${r.dest}`:''}, תחנה ${v.stop||'___'}${r?.stopName?` (${r.stopName})`:''}: ${late}`;
   t=withEvidence(t,`\nאבקש לטפל בנושא.`)+`\nאבקש לטפל בנושא.`;
   $('text').value=t;$('edited').hidden=true;count();}
@@ -547,9 +558,9 @@ let lastEvidence='';
 function evidenceText(r){const s=r?.siri;if(!s||r.checking)return '';
   if(curType==='לא הגיע')return s.none?'לפי נתוני המיקום (Open Bus), הנסיעה לא נצפתה בסביבת התחנה.':'';
   if(!s.vehicle)return '';
-  const diff=Math.round((s.at-r.arr)/60000);
+  const diff=lateMin(r);
   if((curType==='איחור'&&diff<=0)||(curType==='הקדמה'&&diff>=0))return '';
-  return `לפי נתוני המיקום (Open Bus), רכב ${s.vehicle} נצפה ${s.far?'בסביבת':'ליד'} התחנה בשעה ${s.near}.`;}
+  return `לפי נתוני המיקום (Open Bus), רכב ${s.vehicle} נצפה ${s.dist>NEAR_M?'בסביבת':'ליד'} התחנה בשעה ${s.near}.`;}
 function withEvidence(t,tail=''){lastEvidence='';const h=$('evHint');h.textContent='';
   if(!$('evidence').checked)return t;
   const r=ride(), e=evidenceText(r);
@@ -560,11 +571,11 @@ function timingPhrase(r){
   if(curType!=='איחור'&&curType!=='הקדמה')return '';
   const early=curType==='הקדמה';
   if(!r)return freeInfo.delay?`האוטובוס ${early?'הקדים':'איחר'} בכ-${freeInfo.delay} דקות.`:'';
-  const atOrigin=r.stopName&&r.origin&&r.stopName.trim()===r.origin.trim();
+  const atOrigin=isOrigin(r);
   const verb=atOrigin?'לצאת':'להגיע', did=atOrigin?'יצא':'הגיע';
   const plan=hhmm(r.arr);
   if(r.siri?.at){
-    const diff=Math.round((r.siri.at-r.arr)/60000);
+    const diff=lateMin(r);
     if(early&&diff<0)return `האוטובוס היה אמור ${verb} בשעה ${plan}, ו${did} כבר בשעה ${r.siri.near} (הקדמה של כ-${-diff} דקות).`;
     if(!early&&diff>0)return `האוטובוס היה אמור ${verb} בשעה ${plan}, ו${did} רק בשעה ${r.siri.near} (איחור של כ-${diff} דקות).`;
   }
@@ -783,7 +794,7 @@ async function schedule(fromManual){
     const deps=await departures(rows);
     rides=rows.map(x=>({dep:deps.get(x.gtfs_ride_id)||null,arr:new Date(x.arrival_time),op:x.gtfs_route__agency_name,
       mkt:x.gtfs_route__route_mkt,dir:x.gtfs_route__route_direction,alt:x.gtfs_route__route_alternative,
-      lineRef:x.gtfs_route__line_ref,opRef:x.gtfs_route__operator_ref,stopName:x.gtfs_stop__name,
+      seq:x.stop_sequence,lineRef:x.gtfs_route__line_ref,opRef:x.gtfs_route__operator_ref,stopName:x.gtfs_stop__name,
       lat:x.gtfs_stop__lat,lon:x.gtfs_stop__lon,...ends(x.gtfs_route__route_long_name)}));
     const key=r=>Math.abs((mode==='dep'?r.dep:r.arr)-c);
     rides.sort((a,b)=>key(a)-key(b));
@@ -805,6 +816,20 @@ async function runEventCheck(){
   await siriCheck(false);
 }
 const NEAR_M=120;                                  // עד כאן "ליד התחנה"; מעבר לזה (עד 400 מ') "באזור"
+// כל רכב ששידר על הנסיעה מקבל שורה. בתחנת המוצא קובעת היציאה (השידור האחרון ליד התחנה), ובשאר התחנות המעבר הקרוב ביותר
+const ORIGIN_M=200;
+function sightings(r,pts){
+  const by=new Map(), origin=isOrigin(r), end=Math.min(Date.now(),+r.arr+30*60000);
+  for(const p of pts){const k=String(p.siri_ride__vehicle_ref||'');if(!by.has(k))by.set(k,[]);by.get(k).push({at:new Date(p.recorded_at_time),dist:meters(r,p)});}
+  return [...by].map(([vehicle,l])=>{
+    let b=[...l].sort((x,y)=>x.dist-y.dist)[0], limit=NEAR_M;
+    if(origin){
+      const last=l.filter(x=>x.dist<=ORIGIN_M).sort((x,y)=>y.at-x.at)[0];
+      if(last&&end-last.at>2*60000){b=last;limit=ORIGIN_M;}   // שידור ממש בסוף החלון = אולי עוד חונה, לא יציאה
+    }
+    return {vehicle,at:b.at,near:hhmm(b.at),dist:b.dist,far:b.dist>limit};
+  }).sort((x,y)=>x.at-y.at);
+}
 async function siriCheck(quiet){
   const r=ride();
   if(!r)return status('err','קודם בוחרים נסיעה מלוח הזמנים');
@@ -818,10 +843,10 @@ async function siriCheck(quiet){
       p.siri_ride__scheduled_start_time&&Math.abs(new Date(p.siri_ride__scheduled_start_time)-r.dep)<60000);
     if(!pts.length||!r.dep)r.siri={nodata:true};
     else if(!mine.length)r.siri={none:true};
-    else{const best=mine.map(p=>({p,dist:meters(r,p)})).sort((a,b)=>a.dist-b.dist)[0];
-      const at=new Date(best.p.recorded_at_time);r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(at),at,dist:best.dist,far:best.dist>NEAR_M};}
+    else{const all=sightings(r,mine);r.siri={...(all.find(x=>!x.far)||all[0]),all};}
     r.checking=false;rideInfo();draft();
-    if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?(r.siri.far?`הרכב נצפה באזור התחנה ב-${r.siri.near}, במרחק ${r.siri.dist} מ'.`:mc('siriFound',{t:r.siri.near})):r.siri.none?mc('siriNone'):mc('siriNoData'));
+    if(!quiet&&r.siri.all?.length>1)status('good',`נמצאו ${r.siri.all.length} רכבים על הנסיעה: ${r.siri.all.map(x=>x.near).join(', ')}. אפשר לבחור ביניהם.`);
+    else if(!quiet)status(r.siri.vehicle?'good':'info',r.siri.vehicle?(r.siri.far?`הרכב נצפה באזור התחנה ב-${r.siri.near}, במרחק ${r.siri.dist} מ'.`:mc('siriFound',{t:r.siri.near})):r.siri.none?mc('siriNone'):mc('siriNoData'));
   }catch{r.checking=false;rideInfo();draft();if(!quiet)status('err',mc('obDown'));}
 }
 
