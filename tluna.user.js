@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.5
+// @version      6.6
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -917,14 +917,19 @@ let svcErrAt=0;   // מתי נסגר באנר שגיאת שירות לאחרונ
 // סוגר את באנר "לא ניתן לספק את השירות" רק אם הוא באמת על המסך. מאותר לפי המודאל שמכיל את הטקסט, לא כפתור "אישור" אקראי בדף.
 function dismissServiceError(){
   if(!serviceErrorVisible())return false;
-  const box=[...document.querySelectorAll('div,section')]
-    .filter(e=>{const t=e.innerText||'';return SERVICE_ERR.test(t)&&t.length<400&&e.querySelector('button')})
-    .sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length)[0];
-  if(!box)return false;   // המודאל עוד לא מוכן — ננסה בטיק הבא, בלי ללחוץ על כפתור אקראי בדף
-  const btns=[...box.querySelectorAll('button,[role=button]')];
-  const btn=btns.find(b=>{const t=(b.innerText||b.textContent||'').trim();return /^(אישור|סגור|×|✕|✖)$/.test(t)||/close|סגור/i.test(b.getAttribute('aria-label')||'')})||btns[0];
-  if(btn){btn.click();svcErrAt=Date.now();return true;}
-  return false;
+  // מאתר את הדיאלוג (MUI) לפי האלמנט שמכיל את הודעת השגיאה, ומשם עולה ל-role=dialog (שמות המחלקות של MUI נושאים סיומות משתנות)
+  const cands=[...document.querySelectorAll('p,div,span')].filter(e=>SERVICE_ERR.test(e.textContent||''));
+  const txtEl=cands.find(e=>![...e.children].some(c=>SERVICE_ERR.test(c.textContent||'')));   // האלמנט הפנימי ביותר שמכיל את הטקסט (ה-<p>)
+  if(!txtEl)return false;
+  const dlg=txtEl.closest('[role=dialog],[role=alertdialog],[class*="MuiDialog-paper"]');
+  if(!dlg)return false;                       // המודאל עוד לא מוכן (אין עדיין דיאלוג) — ננסה בטיק הבא, בלי ללחוץ כלום
+  const btns=[...dlg.querySelectorAll('button,[role=button]')];
+  if(!btns.length)return false;
+  const btn=btns.find(b=>/^(אישור|סגור|סגירה|אוקיי|ok)$/i.test((b.textContent||'').trim()))
+          ||btns.find(b=>/close|סגור|סגירה|dismiss/i.test(b.getAttribute('aria-label')||''))
+          ||btns.find(b=>/^[×✕✖]$/.test((b.textContent||'').trim()))
+          ||btns[btns.length-1];              // ב-MUI כפתור הפעולה הראשי הוא האחרון ב-DialogActions
+  btn.click();svcErrAt=Date.now();return true;
 }
 const clean=t=>String(t).replace(/[&<>]/g,' ').slice(0,400);
 
