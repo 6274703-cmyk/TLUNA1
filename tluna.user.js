@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.0
+// @version      6.1
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -1062,7 +1062,7 @@ try{unsafeWindow.__tlunaVerify=()=>{const v=GM_getValue('verify');return v?{phon
 try{unsafeWindow.__tlunaVerifyLog=()=>GM_getValue('verifyLog',[]);}catch(e){}
 let injectedVid=null,injectedAgeH=null,freshVerify=false;
 function captureVerification(){
-  const ph=store()?.personalDetails?.clientPhone;if(!ph)return;
+  const ph=store()?.personalDetails?.clientPhone||store()?.statusExistingContact?.statusExistingContactClientPhone;if(!ph)return;
   const digits=String(ph.value||'').replace(/\D/g,'');
   if(digits&&ph.verificationId&&/^[0-9a-f-]{36}$/.test(ph.verificationId)){
     if(injectedVid&&ph.verificationId!==injectedVid)freshVerify=true;
@@ -1196,7 +1196,8 @@ async function checkStatus(track,resumed){
     await wait(500);opt.click();await wait(1200);
     const s=store().statusExistingContact;
     if(track)s.contactID=track;
-    else{s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');s.statusExistingContactClientPhone.value=phone;}
+    else{s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');
+      s.statusExistingContactClientPhone.value=phone;reuseVerification(s.statusExistingContactClientPhone,phone);}
     status('info','שואל את משרד התחבורה. אם הטופס מבקש קוד, הזן אותו...');
     await wait(800);
     const done=await waitFor(()=>statusRows().length||s.isNoContactsFoundAlertVisible,180000,500);
