@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.6
+// @version      6.7
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -368,7 +368,7 @@ function buildUI(){
   const showInfo=v=>$('info').hidden=!v;
   $('infoBtn').onclick=()=>showInfo(true);$('iclose').onclick=()=>showInfo(false);$('iok').onclick=()=>showInfo(false);
   initTheme();
-  initComplaint();initProfiles();initBackup();initStatus();journal();fillCityList();watchRequestId();watchSuccess();shuffleCopy();
+  initComplaint();initProfiles();initBackup();initStatus();journal();fillCityList();watchRequestId();watchSuccess();watchStatusBanner();shuffleCopy();
   $('ref').oninput=()=>{$('ref').dataset.touched=$('ref').value?'1':'';};
 }
 
@@ -1079,6 +1079,8 @@ function maybeDismissStatusBanner(){
   const sc=store()?.statusExistingContact;                   // כניסה ידנית: סוגר רק אחרי שהתוצאות הגיעו, כדי לא להחביא כשל
   if(statusRows().length||sc?.isNoContactsFoundAlertVisible)dismissServiceError();
 }
+let bannerWatch=false;
+function watchStatusBanner(){if(bannerWatch)return;bannerWatch=true;setInterval(maybeDismissStatusBanner,500);}
 function watchSteps(){if(watching)return;watching=true;let last=step();
   setInterval(()=>{captureVerification();maybeDismissStatusBanner();if(step()!==last){last=step();setTimeout(()=>{closeTour();applyPersonal();},1200);}},500);}
 
