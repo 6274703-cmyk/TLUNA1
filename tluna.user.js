@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.8
+// @version      6.9
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -113,9 +113,6 @@ textarea{resize:vertical;min-height:110px}
 .evverdict.warn{background:#fffbeb;color:#b45309;border:1px solid #fde68a}
 .res{border-top:1px solid #e2e8f0;padding:8px 0;font-size:13px;white-space:pre-wrap}
 .res small{display:block;color:#64748b;font-size:12px}
-.trk{display:flex;gap:6px;align-items:center;margin-top:6px}
-.trk input{margin:0;padding:6px 9px;font-size:13px}
-.trk button{flex:0 0 auto;padding:7px 10px;font-size:12.5px}
 :host([data-theme="dark"]) .res{border-color:#243344}
 #stopWarn .box{background:#fef2f2;border:1.5px solid #fecaca;border-radius:12px;padding:10px;margin:-2px 0 10px}
 #stopWarn .box>div{color:#b91c1c;font-size:13px;font-weight:600;margin-bottom:6px}
@@ -311,7 +308,7 @@ const HTML=`
       <div id="stats"></div>
       <div class="card"><h3>מצב הפניות במשרד התחבורה</h3>
         <button class="btn soft" id="statusAll" style="width:100%">📬 בדיקת מצב כל הפניות שלי</button>
-        <div class="hint" style="margin:8px 0 0">הבדיקה נעשית בטופס הרשמי, לפי תעודת הזהות והטלפון שבפרופיל. לפנייה אחת: לחיצה על 📬 ליד הפנייה ביומן.</div>
+        <div class="hint" style="margin:8px 0 0">הבדיקה נעשית בטופס הרשמי, לפי תעודת הזהות והטלפון שבפרופיל.</div>
         <div id="statusRes"></div></div>
       <div class="seg" id="jfilter" style="margin:0 0 12px"><button data-f="all">הכול</button><button data-f="star">⭐ במעקב</button></div>
       <div class="card" id="journal"></div>
@@ -1174,17 +1171,8 @@ function journal(){const log=GM_getValue('log',[]);
       y.onclick=()=>{const l=GM_getValue('log',[]);l.splice(i,1);GM_setValue('log',l);journal();status('good','נמחק מהיומן');};
       n.onclick=()=>ask.remove();ask.append(y,n);body.append(ask);};
     const dup=document.createElement('button');dup.textContent='⧉';dup.title='פנייה חדשה כמו זו';dup.onclick=()=>duplicate(x);
-    const chk=document.createElement('button');chk.textContent='📬';chk.title='בדיקת מצב הפנייה';
-    chk.onclick=()=>{const open=body.querySelector('.trk');if(open)return open.remove();
-      const t=document.createElement('div');t.className='trk';
-      const inp=document.createElement('input');inp.placeholder='מזהה פנייה מהמייל או מהמסרון';inp.maxLength=25;inp.value=x.track||'';
-      const go=document.createElement('button');go.className='btn soft';go.textContent='בדיקה';
-      go.onclick=()=>{const id=inp.value.trim();if(!id)return status('err','צריך את מזהה הפנייה שהגיע ממשרד התחבורה. בלי מזהה אפשר לבדוק את כל הפניות יחד.');
-        const l=GM_getValue('log',[]);if(l[i]){l[i].track=id;GM_setValue('log',l);}
-        checkStatus(id);};
-      t.append(inp,go);body.append(t);inp.focus();};
     if(x.status){const s=document.createElement('small');s.style.display='block';s.textContent=`📬 ${x.status}${x.statusAt?` (נבדק ${new Date(x.statusAt).toLocaleDateString('he-IL')})`:''}`;body.append(s);}
-    acts.append(dup,chk,st,del);e.append(body,acts);j.append(e);});}
+    acts.append(dup,st,del);e.append(body,acts);j.append(e);});}
 function duplicate(x){
   $('free').value='';$('parsed').textContent='';freeInfo={};edited=false;dateAck=false;
   $('line').value=x.line||'';$('stopq').value=x.stop||'';
@@ -1199,19 +1187,19 @@ let statusMode=false;
 const statusRows=()=>[...(store()?.statusExistingContact?.contactTableList?.array||[])]
   .map(x=>({id:String(x.tableContactID||'').trim(),date:String(x.referralDate||'').trim(),text:String(x.tableContactText||'').trim()})).filter(x=>x.id||x.text);
 function initStatus(){
-  $('statusAll').onclick=()=>checkStatus('');
+  $('statusAll').onclick=()=>checkStatus();
   const p=GM_getValue('pendingStatus');if(!p)return;      // המשך אחרי טעינה מחדש של הטופס
   GM_deleteValue('pendingStatus');
-  if(Date.now()-p.at<120000){showPage('p3');checkStatus(p.track||'',true);}
+  if(Date.now()-p.at<120000){showPage('p3');checkStatus(true);}
 }
-async function checkStatus(track,resumed){
+async function checkStatus(resumed){
   if(filling)return;
   const phone=(cur.phone||'').replace(/\D/g,'');
-  if(!track&&(!validID(cur.idnum)||!phone)){showPage('p2');return status('err','לבדיקת כל הפניות צריך תעודת זהות תקינה וטלפון בפרופיל');}
+  if(!validID(cur.idnum)||!phone){showPage('p2');return status('err','לבדיקת כל הפניות צריך תעודת זהות תקינה וטלפון בפרופיל');}
   const opening=()=>step()===0&&store()?.serviceLogin?.isStoreLoaded&&document.querySelector('input[name^="requestedOption_"][value="3"]');
   if(!resumed&&!opening()){
     if(!statusMode&&step()>0&&!isSuccessPage()&&!confirm('הבדיקה תפתח את הטופס מחדש, ומה שמולא בו ולא נשלח יימחק. להמשיך?'))return;
-    GM_setValue('pendingStatus',{track,at:Date.now()});location.href=location.pathname+'?gbxid=0';return;
+    GM_setValue('pendingStatus',{at:Date.now()});location.href=location.pathname+'?gbxid=0';return;
   }
   filling=true;$('statusRes').replaceChildren();
   const tour=setInterval(()=>{closeTour();if(statusMode)dismissServiceError();},1000);
@@ -1220,17 +1208,15 @@ async function checkStatus(track,resumed){
     const radio=await waitFor(opening,30000);if(!radio)throw new Error('הטופס לא נטען');
     statusMode=true;
     await wait(800);radio.click();await wait(1200);clickButton('למילוי הטופס');
-    const sel='input[name^="desiredOption_"][value="'+(track?2:1)+'"]';
+    const sel='input[name^="desiredOption_"][value="1"]';
     const opt=await waitFor(()=>document.querySelector(sel),12000);if(!opt)throw new Error('מסך הבירור לא נפתח');
     await wait(500);opt.click();await wait(1200);
     const s=store().statusExistingContact;
-    if(track)s.contactID=track;
-    else{
-      // הסדר חשוב: אימות, ת"ז, ורק בסוף טלפון. מילוי הכול בבת אחת גרם לטופס לשלוח 9 בקשות זהות, והשרת דחה חלק מהן (הבאנר 1299)
-      const ph=s.statusExistingContactClientPhone;
-      reuseVerification(ph,phone);await wait(500);
-      s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');await wait(500);
-      ph.value=phone;}
+    // הסדר חשוב: אימות, ת"ז, ורק בסוף טלפון. מילוי הכול בבת אחת גרם לטופס לשלוח 9 בקשות זהות, והשרת דחה חלק מהן (הבאנר 1299)
+    const ph=s.statusExistingContactClientPhone;
+    reuseVerification(ph,phone);await wait(500);
+    s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');await wait(500);
+    ph.value=phone;
     status('info','שואל את משרד התחבורה. אם הטופס מבקש קוד, הזן אותו...');
     await wait(800);
     const qStart=Date.now();
@@ -1242,7 +1228,7 @@ async function checkStatus(track,resumed){
     const rows=statusRows();
     if(!rows.length){
       if(svcErrAt>qStart)return status('err','משרד התחבורה החזיר "לא ניתן לספק את השירות". נסה שוב בעוד כמה דקות; אם חוזר, התקשר 1299.');
-      status('info',track?`לא נמצאה פנייה עם המזהה ${track}. שים לב: זה המזהה שהגיע במייל או במסרון, לא מספר הבקשה.`:'משרד התחבורה לא מצא פניות על תעודת הזהות והטלפון האלה.');return;}
+      status('info','משרד התחבורה לא מצא פניות על תעודת הזהות והטלפון האלה.');return;}
     const l=GM_getValue('log',[]);let hit=false;
     for(const e of l){const r=e.track&&rows.find(r=>r.id===e.track);if(r){e.status=r.text;e.statusAt=new Date().toISOString();hit=true;}}
     if(hit){GM_setValue('log',l);journal();}
