@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      5.8
+// @version      5.9
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -492,7 +492,7 @@ function eventTime(){const r=ride();
 function values(){const r=ride();
   return {type:curType,date:$('date').value.split('-').reverse().join('/'),time:eventTime(),
     operator:r?.op||'',line:$('line').value.trim(),stop:$('stopq').value.trim(),
-    dep:r?hhmm(r.dep):(mode==='dep'?$('time').value:''),delay:(curType==='איחור'||curType==='הקדמה')?(freeInfo.delay||computedDelay(r)||0):0,text:$('text').value};}
+    dep:r?(r.dep?hhmm(r.dep):''):(mode==='dep'?$('time').value:''),delay:(curType==='איחור'||curType==='הקדמה')?(freeInfo.delay||computedDelay(r)||0):0,text:$('text').value};}
 function computedDelay(r){try{if(r?.siri?.at)return Math.abs(Math.round((r.siri.at-r.arr)/60000));}catch(e){}return 0;}
 function rideInfo(){const box=$('rideInfo');if(!box)return;box.replaceChildren();
   const r=ride();
@@ -504,8 +504,8 @@ function rideInfo(){const box=$('rideInfo');if(!box)return;box.replaceChildren()
     const b=document.createElement('span');if(muted)b.className='evmuted';b.textContent=txt;
     d.append(a,b);return d;};
   card.appendChild(row('plan','מתוכנן',
-    atOrigin?`יצא מ${r.origin} ב-${hhmm(r.dep)} (${r.op}, לכיוון ${r.dest})`
-            :`יצא מ${r.origin} ב-${hhmm(r.dep)}, אמור להגיע לתחנה ב-${hhmm(r.arr)} (${r.op}, לכיוון ${r.dest})`));
+    atOrigin?`יצא מ${r.origin}${r.dep?` ב-${hhmm(r.dep)}`:''} (${r.op}, לכיוון ${r.dest})`
+            :`יצא מ${r.origin}${r.dep?` ב-${hhmm(r.dep)}`:''}, אמור להגיע לתחנה ב-${hhmm(r.arr)} (${r.op}, לכיוון ${r.dest})`));
   let rt,muted=false;
   if(r.checking)rt='בודק מול נתוני המיקום...';
   else if(r.siri?.vehicle)rt=`נצפה ${r.siri.far?'באזור התחנה':'ליד התחנה'} ב-${r.siri.near} · רכב ${r.siri.vehicle} (${r.siri.dist} מ')`;
@@ -748,6 +748,22 @@ function israel(date,hm){const [h,m]=hm.split(':').map(Number);
 const hhmm=d=>d.toLocaleTimeString('he-IL',{timeZone:'Asia/Jerusalem',hour:'2-digit',minute:'2-digit'});
 const ends=ln=>{const [o,d]=String(ln||'').split('<->');const c=x=>(x||'').replace(/-\d+#?$/,'').replace(/-[^-]*$/,'').trim();return {origin:c(o)||'המוצא',dest:c(d)||''};};
 
+// לפעמים (בעיקר באותו יום) Open Bus מחזיר שעת יציאה ריקה; אז לוקחים אותה מהתחנה הראשונה של הנסיעה
+async function departures(rows){
+  const dep=new Map(), miss=[];
+  for(const x of rows){
+    const t=x.gtfs_ride__start_time||(x.stop_sequence===1?(x.departure_time||x.arrival_time):null);
+    if(t)dep.set(x.gtfs_ride_id,new Date(t));else miss.push(x);}
+  if(miss.length){
+    const ids=[...new Set(miss.map(x=>x.gtfs_ride_id))], at=miss.map(x=>+new Date(x.arrival_time));
+    try{
+      const first=await api('gtfs_ride_stops',{gtfs_ride_ids:ids.join(','),arrival_time_from:iso(new Date(Math.min(...at)-5*3600000)),
+        arrival_time_to:iso(new Date(Math.max(...at))),limit:ids.length,order_by:'stop_sequence asc'});
+      first.forEach(x=>{if(x.stop_sequence===1)dep.set(x.gtfs_ride_id,new Date(x.departure_time||x.arrival_time));});
+    }catch{/* ממשיכים בלי שעת יציאה */}
+  }
+  return dep;
+}
 let schedKey='', schedTimer;
 function autoSchedule(){clearTimeout(schedTimer);schedTimer=setTimeout(()=>{
   if(!$('autoCheck')?.checked)return;
@@ -764,15 +780,16 @@ async function schedule(fromManual){
     const from=mode==='dep'?c:new Date(c-90*60000), to=mode==='dep'?new Date(+c+4*3600000):new Date(+c+90*60000);
     const rows=await api('gtfs_ride_stops',{gtfs_stop__code:stop,gtfs_route__route_short_name:line,
       gtfs_route__date_from:d,gtfs_route__date_to:d,arrival_time_from:iso(from),arrival_time_to:iso(to),limit:300,order_by:'arrival_time asc'});
-    rides=rows.map(x=>({dep:new Date(x.gtfs_ride__start_time),arr:new Date(x.arrival_time),op:x.gtfs_route__agency_name,
+    const deps=await departures(rows);
+    rides=rows.map(x=>({dep:deps.get(x.gtfs_ride_id)||null,arr:new Date(x.arrival_time),op:x.gtfs_route__agency_name,
       mkt:x.gtfs_route__route_mkt,dir:x.gtfs_route__route_direction,alt:x.gtfs_route__route_alternative,
       lineRef:x.gtfs_route__line_ref,opRef:x.gtfs_route__operator_ref,stopName:x.gtfs_stop__name,
       lat:x.gtfs_stop__lat,lon:x.gtfs_stop__lon,...ends(x.gtfs_route__route_long_name)}));
     const key=r=>Math.abs((mode==='dep'?r.dep:r.arr)-c);
     rides.sort((a,b)=>key(a)-key(b));
-    if(mode==='dep')rides=rides.filter(r=>key(r)<=30*60000);
+    if(mode==='dep')rides=rides.filter(r=>r.dep&&key(r)<=30*60000);
     $('ride').replaceChildren(new Option('— הזנה ידנית (בלי נסיעה מלוח הזמנים) —',''),
-      ...rides.map((r,i)=>new Option(`יציאה ${hhmm(r.dep)} → בתחנה ${hhmm(r.arr)} · ${r.op} · ל${r.dest}`,i)));
+      ...rides.map((r,i)=>new Option(`${r.dep?`יציאה ${hhmm(r.dep)} → `:''}בתחנה ${hhmm(r.arr)} · ${r.op} · ל${r.dest}`,i)));
     if(rides.length)$('ride').value='0';
     rideInfo();draft();
     if(!rides.length)status('info',mc('noRides'));
@@ -799,7 +816,7 @@ async function siriCheck(quiet){
       lat__greater_or_equal:r.lat-dLat,lat__lower_or_equal:r.lat+dLat,lon__greater_or_equal:r.lon-dLon,lon__lower_or_equal:r.lon+dLon,limit:10000});
     const mine=pts.filter(p=>p.siri_route__line_ref===r.lineRef&&p.siri_route__operator_ref===r.opRef&&
       p.siri_ride__scheduled_start_time&&Math.abs(new Date(p.siri_ride__scheduled_start_time)-r.dep)<60000);
-    if(!pts.length)r.siri={nodata:true};
+    if(!pts.length||!r.dep)r.siri={nodata:true};
     else if(!mine.length)r.siri={none:true};
     else{const best=mine.map(p=>({p,dist:meters(r,p)})).sort((a,b)=>a.dist-b.dist)[0];
       const at=new Date(best.p.recorded_at_time);r.siri={vehicle:best.p.siri_ride__vehicle_ref,near:hhmm(at),at,dist:best.dist,far:best.dist>NEAR_M};}
