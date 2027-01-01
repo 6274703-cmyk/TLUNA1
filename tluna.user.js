@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.4
+// @version      6.5
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -920,8 +920,8 @@ function dismissServiceError(){
   const box=[...document.querySelectorAll('div,section')]
     .filter(e=>{const t=e.innerText||'';return SERVICE_ERR.test(t)&&t.length<400&&e.querySelector('button')})
     .sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length)[0];
-  const scope=box||document;
-  const btns=[...scope.querySelectorAll('button,[role=button]')];
+  if(!box)return false;   // המודאל עוד לא מוכן — ננסה בטיק הבא, בלי ללחוץ על כפתור אקראי בדף
+  const btns=[...box.querySelectorAll('button,[role=button]')];
   const btn=btns.find(b=>{const t=(b.innerText||b.textContent||'').trim();return /^(אישור|סגור|×|✕|✖)$/.test(t)||/close|סגור/i.test(b.getAttribute('aria-label')||'')})||btns[0];
   if(btn){btn.click();svcErrAt=Date.now();return true;}
   return false;
