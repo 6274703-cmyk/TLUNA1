@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.2
+// @version      6.3
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -1066,8 +1066,14 @@ function applyPersonal(todo=[]){
   if(!cc)todo.push('יישוב מגורים');
 }
 let watching=false;
+// סוגר את באנר שגיאת השירות בכל כניסה לבירור (גם ידנית), אך רק אחרי שהתוצאות כבר הגיעו — כדי לא להחביא כשל אמיתי
+function maybeDismissStatusBanner(){
+  if(!serviceErrorVisible())return;
+  const sc=store()?.statusExistingContact;
+  if(statusRows().length||sc?.isNoContactsFoundAlertVisible)dismissServiceError();
+}
 function watchSteps(){if(watching)return;watching=true;let last=step();
-  setInterval(()=>{captureVerification();if(step()!==last){last=step();setTimeout(()=>{closeTour();applyPersonal();},1200);}},500);}
+  setInterval(()=>{captureVerification();maybeDismissStatusBanner();if(step()!==last){last=step();setTimeout(()=>{closeTour();applyPersonal();},1200);}},500);}
 
 /* שימוש חוזר באימות הטלפון: שומרים מזהה אימות אמיתי שהמשתמש הנפיק,
    ומנסים אותו בתלונה הבאה. השרת מחליט אם הוא עדיין בתוקף. */
