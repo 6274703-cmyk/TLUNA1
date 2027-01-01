@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.7
+// @version      6.8
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -1225,8 +1225,12 @@ async function checkStatus(track,resumed){
     await wait(500);opt.click();await wait(1200);
     const s=store().statusExistingContact;
     if(track)s.contactID=track;
-    else{s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');
-      s.statusExistingContactClientPhone.value=phone;reuseVerification(s.statusExistingContactClientPhone,phone);}
+    else{
+      // הסדר חשוב: אימות, ת"ז, ורק בסוף טלפון. מילוי הכול בבת אחת גרם לטופס לשלוח 9 בקשות זהות, והשרת דחה חלק מהן (הבאנר 1299)
+      const ph=s.statusExistingContactClientPhone;
+      reuseVerification(ph,phone);await wait(500);
+      s.statusExistingContactClientID=cur.idnum.trim().padStart(9,'0');await wait(500);
+      ph.value=phone;}
     status('info','שואל את משרד התחבורה. אם הטופס מבקש קוד, הזן אותו...');
     await wait(800);
     const qStart=Date.now();
