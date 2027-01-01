@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         תלונה לתחבורה ציבורית
 // @namespace    tluna
-// @version      6.1
+// @version      6.2
 // @description  מילוי אוטומטי של טופס פנייה לרשות הארצית לתחבורה ציבורית, פרופילים שמורים ויומן פניות
 // @match        https://govforms.gov.il/mw/forms/PublicTransportRequest*
 // @grant        GM_setValue
@@ -911,6 +911,20 @@ const store=()=>W.store;
 const setOpt=(e,code,text)=>{e.dataCode=String(code);e.dataText=text;};
 const clickButton=txt=>{const b=[...document.querySelectorAll('button')].find(b=>b.innerText.includes(txt));if(b)b.click();return !!b;};
 const closeTour=()=>clickButton('לא תודה');
+const SERVICE_ERR=/לא ניתן לספק את השר[וי]ת|פנה לתמיכה בטלפון\s*1299/;
+const serviceErrorVisible=()=>SERVICE_ERR.test(document.body?.innerText||'');
+// סוגר את באנר "לא ניתן לספק את השירות" רק אם הוא באמת על המסך. מאותר לפי המודאל שמכיל את הטקסט, לא כפתור "אישור" אקראי בדף.
+function dismissServiceError(){
+  if(!serviceErrorVisible())return false;
+  const box=[...document.querySelectorAll('div,section')]
+    .filter(e=>{const t=e.innerText||'';return SERVICE_ERR.test(t)&&t.length<400&&e.querySelector('button')})
+    .sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length)[0];
+  const scope=box||document;
+  const btns=[...scope.querySelectorAll('button,[role=button]')];
+  const btn=btns.find(b=>{const t=(b.innerText||b.textContent||'').trim();return /^(אישור|סגור|×|✕|✖)$/.test(t)||/close|סגור/i.test(b.getAttribute('aria-label')||'')})||btns[0];
+  if(btn){btn.click();return true;}
+  return false;
+}
 const clean=t=>String(t).replace(/[&<>]/g,' ').slice(0,400);
 
 let filling=false;
@@ -1185,7 +1199,7 @@ async function checkStatus(track,resumed){
     GM_setValue('pendingStatus',{track,at:Date.now()});location.href=location.pathname+'?gbxid=0';return;
   }
   filling=true;$('statusRes').replaceChildren();
-  const tour=setInterval(closeTour,1000);
+  const tour=setInterval(()=>{closeTour();if(statusMode)dismissServiceError();},1000);
   try{
     status('info','פותח את מסך בירור הפניות...');
     const radio=await waitFor(opening,30000);if(!radio)throw new Error('הטופס לא נטען');
@@ -1200,10 +1214,17 @@ async function checkStatus(track,resumed){
       s.statusExistingContactClientPhone.value=phone;reuseVerification(s.statusExistingContactClientPhone,phone);}
     status('info','שואל את משרד התחבורה. אם הטופס מבקש קוד, הזן אותו...');
     await wait(800);
-    const done=await waitFor(()=>statusRows().length||s.isNoContactsFoundAlertVisible,180000,500);
+    let errTicks=0;
+    const done=await waitFor(()=>{
+      if(statusRows().length||s.isNoContactsFoundAlertVisible)return true;
+      if(serviceErrorVisible())return ++errTicks>=6;   // הבאנר נשאר ~3 שניות בלי תוצאות = כשל אמיתי
+      errTicks=0;return false;},180000,500);
     if(!done)throw new Error('לא התקבלה תשובה. אפשר להמשיך ישירות בטופס');
     const rows=statusRows();
-    if(!rows.length){status('info',track?`לא נמצאה פנייה עם המזהה ${track}. שים לב: זה המזהה שהגיע במייל או במסרון, לא מספר הבקשה.`:'משרד התחבורה לא מצא פניות על תעודת הזהות והטלפון האלה.');return;}
+    if(!rows.length){
+      if(serviceErrorVisible()){dismissServiceError();return status('err','משרד התחבורה החזיר "לא ניתן לספק את השירות". נסה שוב בעוד כמה דקות; אם חוזר, התקשר 1299.');}
+      status('info',track?`לא נמצאה פנייה עם המזהה ${track}. שים לב: זה המזהה שהגיע במייל או במסרון, לא מספר הבקשה.`:'משרד התחבורה לא מצא פניות על תעודת הזהות והטלפון האלה.');return;}
+    dismissServiceError();
     const l=GM_getValue('log',[]);let hit=false;
     for(const e of l){const r=e.track&&rows.find(r=>r.id===e.track);if(r){e.status=r.text;e.statusAt=new Date().toISOString();hit=true;}}
     if(hit){GM_setValue('log',l);journal();}
